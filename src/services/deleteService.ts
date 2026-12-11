@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import * as vscode from "vscode";
 import type { CodexHistoryViewerConfig } from "../settings";
 import type { HistoryIndex, SessionSummary } from "../sessions/sessionTypes";
@@ -15,6 +17,11 @@ import {
   findCodexHistoryDeletionBlockers,
   planCodexHistoryDeletionTargets,
 } from "../sessions/codexHistoryBase";
+import { resolveCodexHomeForConfiguredRoots, resolveOfficialCodexExecutablePath } from "./restoreArchivedSessionService";
+
+const execFileAsync = promisify(execFile);
+const CODEX_DELETE_TIMEOUT_MS = 30_000;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export interface DeletedSessionUndoItem {
   originalFsPath: string;
@@ -24,7 +31,8 @@ export interface DeletedSessionUndoItem {
 
 export interface DeleteSessionsResult {
   deleted: number;
-  affected?: number;
+  deletedFsPaths: string[];
+  // Codex sessions are deleted permanently and never appear here.
   undoItems: DeletedSessionUndoItem[];
 }
 
@@ -70,16 +78,13 @@ export async function deleteSessionsWithConfirmation(params: {
   });
   if (selected.length === 0) return null;
   let historyInventory = historyIndex.historySources ?? historyIndex.sessions;
+  // `codex delete` removes a whole thread, so Codex revisions are always deleted together.
   let sessions = collectCodexRolloutDeletionTargets(selected, historyInventory);
   const count = selected.length;
-  const includesRevisions = sessions.length > count;
-  let deletionPlan = includesRevisions ? undefined : createDeletionPlan(sessions, historyInventory);
-  if (!includesRevisions && !deletionPlan) return null;
-  const scope = await confirmDeletionScope(count, includesRevisions);
-  if (!scope) return null;
-  if (scope === "selected") sessions = selected;
-  deletionPlan ??= createDeletionPlan(sessions, historyInventory);
+  const codexCount = selected.filter((session) => session.source === "codex").length;
+  let deletionPlan = createDeletionPlan(sessions, historyInventory);
   if (!deletionPlan) return null;
+  if (!(await confirmDeletion(count, codexCount))) return null;
 
   if (params.refreshHistoryIndex) {
     try {
@@ -92,8 +97,7 @@ export async function deleteSessionsWithConfirmation(params: {
         throw new Error("The selected history changed.");
       }
       const nextInventory = refreshed.historySources ?? refreshed.sessions;
-      const nextSessions = scope === "conversation"
-        ? collectCodexRolloutDeletionTargets(nextSelected, nextInventory) : nextSelected;
+      const nextSessions = collectCodexRolloutDeletionTargets(nextSelected, nextInventory);
       // A newly created revision or changed dependency was not part of the user's confirmation.
       if (deletionTargetSignature(nextSessions) !== deletionTargetSignature(sessions) ||
         findCodexHistoryDeletionBlockers(nextSessions, nextInventory).length > 0) {
@@ -122,6 +126,10 @@ export async function deleteSessionsWithConfirmation(params: {
     deletionPlan.orderedTargets.map((session) => [session.cacheKey, session.fsPath] as const),
   );
   const undoItems: DeletedSessionUndoItem[] = [];
+  const deletedFsPaths: string[] = [];
+  const codexHome = codexCount > 0 ? resolveCodexHomeForConfiguredRoots(config) : null;
+  const codexDeleteErrorByThread = new Map<string, string | null>();
+  let codexDeleteError: string | null = null;
   for (const s of deletionPlan.orderedTargets) {
     const dependencyKeys = deletionPlan.dependencyKeysByTarget.get(s.cacheKey) ?? [];
     let dependencyFailed = false;
@@ -135,6 +143,18 @@ export async function deleteSessionsWithConfirmation(params: {
       dependencyBlocked += 1;
       continue;
     }
+
+    if (s.source === "codex") {
+      const error = await deleteCodexThread(s, codexHome, codexDeleteErrorByThread);
+      if (await fileExists(s.fsPath)) {
+        failedOrSkippedKeys.add(s.cacheKey);
+        codexDeleteError ??= error;
+      } else {
+        deletedFsPaths.push(s.fsPath);
+      }
+      continue;
+    }
+
     const backupFsPath = await backupForUndo(undoDir, s.fsPath);
 
     let removed = false;
@@ -164,6 +184,7 @@ export async function deleteSessionsWithConfirmation(params: {
     }
 
     if (removed) {
+      deletedFsPaths.push(s.fsPath);
       const restorePrerequisiteFsPaths = Array.from(
         deletionPlan.restorePrerequisiteKeysByTarget.get(s.cacheKey) ?? [],
       ).flatMap((cacheKey) => {
@@ -185,7 +206,8 @@ export async function deleteSessionsWithConfirmation(params: {
       t("app.deleteHistoryBaseDeleteBlocked", dependencyBlocked),
     );
   }
-  const removedKeys = new Set(undoItems.map((item) => normalizeCacheKey(item.originalFsPath)));
+  if (codexDeleteError) void vscode.window.showErrorMessage(codexDeleteError);
+  const removedKeys = new Set(deletedFsPaths.map((fsPath) => normalizeCacheKey(fsPath)));
   const selectedByIdentity = new Map<string, SessionSummary[]>();
   for (const session of selected) {
     const family = selectedByIdentity.get(session.identityKey) ?? [];
@@ -193,36 +215,74 @@ export async function deleteSessionsWithConfirmation(params: {
     selectedByIdentity.set(session.identityKey, family);
   }
   const failedSelections = new Set<string>();
-  const affectedSelections = new Set<string>();
   for (const target of sessions) {
     for (const session of selectedByIdentity.get(target.identityKey) ?? []) {
       if (target.cacheKey !== session.cacheKey &&
         !areCodexRolloutRevisionsRelated(session, target, historyInventory)) continue;
-      if (removedKeys.has(target.cacheKey)) affectedSelections.add(session.cacheKey);
-      else failedSelections.add(session.cacheKey);
+      if (!removedKeys.has(target.cacheKey)) failedSelections.add(session.cacheKey);
     }
   }
   const deleted = selected.filter((session) => !failedSelections.has(session.cacheKey)).length;
-  const affected = affectedSelections.size;
   if (deleted < count) void vscode.window.showErrorMessage(t("app.deleteIncomplete", count - deleted));
   else void vscode.window.showInformationMessage(t("app.deleteDone", deleted));
-  return { deleted, affected, undoItems };
+  return { deleted, deletedFsPaths, undoItems };
 }
 
-async function confirmDeletionScope(count: number, includesRevisions: boolean): Promise<"selected" | "conversation" | null> {
-  if (!includesRevisions) {
-    const message = count === 1 ? t("app.deleteConfirmSingle") : t("app.deleteConfirmMulti", count);
-    const choice = await vscode.window.showWarningMessage(message, { modal: true }, { id: "confirm", title: t("common.ok") });
-    return choice?.id === "confirm" ? "selected" : null;
+async function confirmDeletion(count: number, codexCount: number): Promise<boolean> {
+  const message = codexCount === 0
+    ? count === 1 ? t("app.deleteConfirmSingle") : t("app.deleteConfirmMulti", count)
+    : count === 1 ? t("app.deleteConfirmCodexSingle") : t("app.deleteConfirmCodexMulti", count, codexCount);
+  const choice = await vscode.window.showWarningMessage(
+    message,
+    { modal: true, ...(codexCount > 0 ? { detail: t("app.deleteCodexPermanentDetail") } : {}) },
+    { id: "confirm", title: t("common.ok") },
+  );
+  return choice?.id === "confirm";
+}
+
+// Returns a localized error message, or null when the command succeeded.
+async function deleteCodexThread(
+  session: SessionSummary,
+  codexHome: string | null,
+  errorByThread: Map<string, string | null>,
+): Promise<string | null> {
+  const threadId = typeof session.meta.id === "string" ? session.meta.id.trim().toLowerCase() : "";
+  if (!UUID_PATTERN.test(threadId)) return t("app.deleteCodexFailed", `invalid session id: ${session.meta.id ?? ""}`);
+  if (!codexHome) return t("app.deleteCodexUnsupportedRoots");
+  if (errorByThread.has(threadId)) return errorByThread.get(threadId) ?? null;
+  const error = await runCodexDelete(threadId, codexHome);
+  errorByThread.set(threadId, error);
+  return error;
+}
+
+async function runCodexDelete(threadId: string, codexHome: string): Promise<string | null> {
+  const args = ["delete", "--force", threadId];
+  const options = {
+    cwd: codexHome,
+    env: { ...process.env, CODEX_HOME: codexHome, NO_COLOR: "1" },
+    timeout: CODEX_DELETE_TIMEOUT_MS,
+    windowsHide: true,
+  };
+  try {
+    await execFileAsync("codex", args, options);
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return describeCodexDeleteError(error);
   }
-  const selectedLabel = count === 1 ? t("app.deleteThisHistoryOnly") : t("app.deleteSelectedHistoriesOnly");
-  const allLabel = t("app.deleteAllRevisions");
-  const message = count === 1 ? t("app.deleteConfirmSingleWithRevisions") : t("app.deleteConfirmMultiWithRevisions", count);
-  const choice = await vscode.window.showWarningMessage(message, {
-    modal: true,
-    detail: t("app.deleteRevisionScopeDetail"),
-  }, selectedLabel, allLabel);
-  return choice === selectedLabel ? "selected" : choice === allLabel ? "conversation" : null;
+  const fallbackExecutable = await resolveOfficialCodexExecutablePath();
+  if (!fallbackExecutable) return t("app.deleteCodexNotFound");
+  try {
+    await execFileAsync(fallbackExecutable, args, options);
+    return null;
+  } catch (error) {
+    return describeCodexDeleteError(error);
+  }
+}
+
+function describeCodexDeleteError(error: unknown): string {
+  const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
+  const detail = stderr.split(/\r?\n/u).filter(Boolean).at(-1) ?? (error instanceof Error ? error.message : String(error));
+  return t("app.deleteCodexFailed", detail);
 }
 
 function createDeletionPlan(sessions: readonly SessionSummary[], inventory: readonly SessionSummary[]) {

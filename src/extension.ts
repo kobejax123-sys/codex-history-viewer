@@ -8158,7 +8158,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       });
       if (!result) return;
 
-      const deletedPaths = result.undoItems.map((x) => x.originalFsPath);
+      const deletedPaths = result.deletedFsPaths;
       chatPanels.closeSessionsByFsPath(deletedPaths);
       const removedMetadata = await metadataMutationCoordinator.runExclusive(async () => {
         const previousAnnotations = new Map<string, { tags: string[]; note: string } | null>();
@@ -8194,7 +8194,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
       if (result.undoItems.length > 0) {
         pushUndoAction(
-          t("undo.label.delete", result.affected ?? result.deleted),
+          t("undo.label.delete", result.undoItems.length),
           async () => {
             const restoredPathKeys = new Set<string>();
             let restoreFailed = 0;

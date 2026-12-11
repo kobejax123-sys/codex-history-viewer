@@ -340,7 +340,7 @@ function resolveOfficialThreadId(session: SessionSummary): string | null {
   return threadId;
 }
 
-function resolveCodexHomeForConfiguredRoots(config: CodexHistoryViewerConfig): string | null {
+export function resolveCodexHomeForConfiguredRoots(config: CodexHistoryViewerConfig): string | null {
   const sessionsRoot = path.resolve(config.sessionsRoot);
   const archivedRoot = path.resolve(config.codexArchivedSessionsRoot);
   if (path.basename(sessionsRoot).toLowerCase() !== "sessions") return null;
@@ -352,7 +352,7 @@ function resolveCodexHomeForConfiguredRoots(config: CodexHistoryViewerConfig): s
   return sessionsParent;
 }
 
-async function resolveOfficialCodexExecutablePath(): Promise<string | null> {
+export async function resolveOfficialCodexExecutablePath(): Promise<string | null> {
   const configuredCliPath = (vscode.workspace.getConfiguration("chatgpt").get<string>("cliExecutable") ?? "").trim();
   if (configuredCliPath && (await isReadableFile(configuredCliPath))) return configuredCliPath;
 

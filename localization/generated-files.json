@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
   "files": {
-    "l10n/bundle.l10n.ja.json": "d12093f04c9facaaeac69248e264d0beee838681b3d60f08d890c16de1ebcf88",
+    "l10n/bundle.l10n.ja.json": "31e1bec73b8b7d7d309603aeac314267cfabd739adc9f12d799ebb62abca7092",
     "package.nls.ja.json": "8dc8daded18a38d8ee58666ad106436beef29440d209536a825333dd70878a77",
-    "l10n/bundle.l10n.json": "2986f814e921105edf48216f5db3f88b50fdcc27a72dda4c94c0800d74db04a3",
+    "l10n/bundle.l10n.json": "22ec891c8050ad9cfb973d101e25ede932daeab7eff9a21b411963e2144a59d6",
     "package.nls.en.json": "539340c50a03fe5c895a26fb99abc63a891d92c62004f7aef53062a7d00c8396",
     "package.nls.json": "539340c50a03fe5c895a26fb99abc63a891d92c62004f7aef53062a7d00c8396",
-    "l10n/bundle.l10n.zh.json": "0f7805bb4dd0dd66d31b87b968a086d90f87d810c16385ee326c333f3db1b4e7",
+    "l10n/bundle.l10n.zh.json": "59132b8bf74d3054c29c105ff854bb652cbfe33bdc1353563d67e0eeac5ffe28",
     "package.nls.zh.json": "575da3404a9b06739fee6bb6602796276023237303a67e5ec46923e74f83f5f3",
     "package.nls.zh-hans.json": "575da3404a9b06739fee6bb6602796276023237303a67e5ec46923e74f83f5f3",
     "package.nls.zh-cn.json": "575da3404a9b06739fee6bb6602796276023237303a67e5ec46923e74f83f5f3",
-    "src/generated/localeCatalog.ts": "abfd676e8f196a0d2230d5c15890b3b5d82c37dd166c95b13ba59a3d513bb02b",
-    "src/generated/defaultRuntimeMessages.ts": "9a111d1bb1899f871f03c6d39b8d31b72f0a2c399bc481505596b93cb603f4ca",
+    "src/generated/localeCatalog.ts": "1d4df42be2d3630103c3614a8a4022bac492f22b8d34e3e397fc9f6e1a77c84d",
+    "src/generated/defaultRuntimeMessages.ts": "d4b34f2364e86ace009375ecec26f2fb90aaf1b2a30db3bf645bef34289a89be",
     "src/generated/uiCommandAliases.ts": "a4b9485b33871a3fc43ef0dfe4f96accd198b3e184d8ea727e6710a013c7fa8c",
     "src/generated/webviewI18n.ts": "224da05eaa7309036e61981b04da20a4d42dea6a12bc3ac8c2cd755ff7042d71",
-    "media/generated/localization.js": "43bfa73ee9bf4a8bed85781dea9346a052577432c6613cf5378aa205a31f9988"
+    "media/generated/localization.js": "213161bf7774795b528f8a2e2c3c2cd1afe4fd4089853c200a16f416e0d85d04"
   },
   "packageHash": "38a27ebe55bc015a6b9ee474fa82fb32c247cc4fac5d163edf0e514a102096c8"
 }
