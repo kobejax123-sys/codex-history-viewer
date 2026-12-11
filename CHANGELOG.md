@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.21.1] - 2026-12-12
+
+### Changed
+
+- Deleting Codex sessions now runs the official `codex delete` command, which removes both the session files and their Codex database records so `codex doctor` no longer reports stale rows. Codex sessions are deleted permanently: they are not moved to the trash and cannot be undone. Claude Code sessions are still moved to the trash and can be undone.
+- The delete confirmation now states that Codex sessions cannot be recovered. History from before and after prompt edits in the same Codex conversation is always deleted together, so the option to delete only the selected revision has been removed.
+
 ## [2.21.0] - 2026-11-07
 
 ### Added
