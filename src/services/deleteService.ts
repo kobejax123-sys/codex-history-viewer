@@ -27,6 +27,8 @@ export interface DeletedSessionUndoItem {
   originalFsPath: string;
   backupFsPath: string | null;
   restorePrerequisiteFsPaths?: readonly string[];
+  // Claude Code keeps subagent transcripts and tool outputs in a directory named after the session.
+  sidecarDir?: { originalFsPath: string; backupFsPath: string };
 }
 
 export interface DeleteSessionsResult {
@@ -56,6 +58,12 @@ export async function cleanupDeletedSessionUndoBackups(
     } catch {
       // Ignore cleanup failures; the manual trash cleanup command can remove leftovers.
     }
+  }
+
+  for (const item of undoItems) {
+    if (!item.sidecarDir) continue;
+    if (options.requireOriginalExists && !(await fileExists(item.sidecarDir.originalFsPath))) continue;
+    await deleteQuietly(item.sidecarDir.backupFsPath, true);
   }
 }
 
@@ -157,34 +165,11 @@ export async function deleteSessionsWithConfirmation(params: {
 
     const backupFsPath = await backupForUndo(undoDir, s.fsPath);
 
-    let removed = false;
-    try {
-      await vscode.workspace.fs.delete(vscode.Uri.file(s.fsPath), { recursive: false, useTrash });
-      removed = true;
-    } catch {
-      // If moving to trash fails, move into quarantine as a safe fallback.
-      try {
-        const base = path.basename(s.fsPath);
-        const safeName = `${Date.now()}-${base}`;
-        const dest = vscode.Uri.joinPath(quarantineDir, safeName);
-        await vscode.workspace.fs.rename(vscode.Uri.file(s.fsPath), dest, { overwrite: false });
-        removed = true;
-      } catch {
-        try {
-          const base = path.basename(s.fsPath);
-          const safeName = `${Date.now()}-${base}`;
-          const dest = vscode.Uri.joinPath(quarantineDir, safeName);
-          await vscode.workspace.fs.copy(vscode.Uri.file(s.fsPath), dest, { overwrite: false });
-          await vscode.workspace.fs.delete(vscode.Uri.file(s.fsPath), { recursive: false, useTrash: false });
-          removed = true;
-        } catch {
-          // Keep the original file when all fallback paths fail.
-        }
-      }
-    }
-
-    if (removed) {
+    if (await removePath(s.fsPath, useTrash, quarantineDir, false)) {
       deletedFsPaths.push(s.fsPath);
+      const sidecarDir = s.source === "claude"
+        ? await removeClaudeSidecarDir(s.fsPath, undoDir, quarantineDir, useTrash)
+        : undefined;
       const restorePrerequisiteFsPaths = Array.from(
         deletionPlan.restorePrerequisiteKeysByTarget.get(s.cacheKey) ?? [],
       ).flatMap((cacheKey) => {
@@ -195,6 +180,7 @@ export async function deleteSessionsWithConfirmation(params: {
         originalFsPath: s.fsPath,
         backupFsPath,
         ...(restorePrerequisiteFsPaths.length > 0 ? { restorePrerequisiteFsPaths } : {}),
+        ...(sidecarDir ? { sidecarDir } : {}),
       });
     } else {
       failedOrSkippedKeys.add(s.cacheKey);
@@ -313,6 +299,63 @@ async function backupForUndo(undoDir: vscode.Uri, originalFsPath: string): Promi
     return backupFsPath;
   } catch {
     return null;
+  }
+}
+
+async function removePath(fsPath: string, useTrash: boolean, quarantineDir: vscode.Uri, recursive: boolean): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive, useTrash });
+    return true;
+  } catch {
+    // If moving to trash fails, move into quarantine as a safe fallback.
+  }
+  const dest = vscode.Uri.joinPath(quarantineDir, `${Date.now()}-${path.basename(fsPath)}`);
+  try {
+    await vscode.workspace.fs.rename(vscode.Uri.file(fsPath), dest, { overwrite: false });
+    return true;
+  } catch {
+    // Fall through to copy + delete.
+  }
+  try {
+    await vscode.workspace.fs.copy(vscode.Uri.file(fsPath), dest, { overwrite: false });
+    await vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive, useTrash: false });
+    return true;
+  } catch {
+    // Keep the original when all fallback paths fail.
+    return false;
+  }
+}
+
+// A sidecar that cannot be backed up or removed is left in place; the session itself is already deleted.
+async function removeClaudeSidecarDir(
+  sessionFsPath: string,
+  undoDir: vscode.Uri,
+  quarantineDir: vscode.Uri,
+  useTrash: boolean,
+): Promise<DeletedSessionUndoItem["sidecarDir"]> {
+  const originalFsPath = sessionFsPath.replace(/\.jsonl$/iu, "");
+  if (originalFsPath === sessionFsPath || !(await isDirectory(originalFsPath))) return undefined;
+  const backupFsPath = await backupForUndo(undoDir, originalFsPath);
+  if (!backupFsPath) return undefined;
+  if (await removePath(originalFsPath, useTrash, quarantineDir, true)) return { originalFsPath, backupFsPath };
+  await deleteQuietly(backupFsPath, true);
+  return undefined;
+}
+
+async function deleteQuietly(fsPath: string, recursive: boolean): Promise<void> {
+  try {
+    await vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive, useTrash: false });
+  } catch {
+    // Leftovers can be removed by the manual trash cleanup command.
+  }
+}
+
+async function isDirectory(fsPath: string): Promise<boolean> {
+  try {
+    const stat = await vscode.workspace.fs.stat(vscode.Uri.file(fsPath));
+    return (stat.type & vscode.FileType.Directory) !== 0;
+  } catch {
+    return false;
   }
 }
 

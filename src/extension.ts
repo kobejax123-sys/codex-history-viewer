@@ -8209,24 +8209,34 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
                 restoreFailed += 1;
                 continue;
               }
-              if (await pathExists(item.originalFsPath)) {
-                restoredPathKeys.add(normalizeCacheKey(item.originalFsPath));
-                continue;
+              if (!(await pathExists(item.originalFsPath))) {
+                if (!item.backupFsPath) {
+                  restoreFailed += 1;
+                  continue;
+                }
+                try {
+                  await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(item.originalFsPath)));
+                  await vscode.workspace.fs.copy(
+                    vscode.Uri.file(item.backupFsPath),
+                    vscode.Uri.file(item.originalFsPath),
+                    { overwrite: false },
+                  );
+                } catch {
+                  restoreFailed += 1;
+                  continue;
+                }
               }
-              if (!item.backupFsPath) {
-                restoreFailed += 1;
-                continue;
-              }
-              try {
-                await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(item.originalFsPath)));
-                await vscode.workspace.fs.copy(
-                  vscode.Uri.file(item.backupFsPath),
-                  vscode.Uri.file(item.originalFsPath),
-                  { overwrite: false },
-                );
-                restoredPathKeys.add(normalizeCacheKey(item.originalFsPath));
-              } catch {
-                restoreFailed += 1;
+              restoredPathKeys.add(normalizeCacheKey(item.originalFsPath));
+              if (item.sidecarDir && !(await pathExists(item.sidecarDir.originalFsPath))) {
+                try {
+                  await vscode.workspace.fs.copy(
+                    vscode.Uri.file(item.sidecarDir.backupFsPath),
+                    vscode.Uri.file(item.sidecarDir.originalFsPath),
+                    { overwrite: false },
+                  );
+                } catch {
+                  restoreFailed += 1;
+                }
               }
             }
 
