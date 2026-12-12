@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.21.2] - 2026-12-12
+
+### Changed
+
+- Deleting a Claude Code session now also moves its same-named directory (subagent transcripts, tool outputs, and custom title) to the trash together with the `.jsonl` file. Undo restores both. If the directory cannot be moved, it is left in place and the session itself is still deleted.
+
 ## [2.21.1] - 2026-12-12
 
 ### Changed
