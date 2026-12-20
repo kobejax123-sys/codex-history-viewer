@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
@@ -255,14 +256,37 @@ async function runCodexDelete(threadId: string, codexHome: string): Promise<stri
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return describeCodexDeleteError(error);
   }
-  const fallbackExecutable = await resolveOfficialCodexExecutablePath();
-  if (!fallbackExecutable) return t("app.deleteCodexNotFound");
   try {
+    const windowsShim = process.platform === "win32" ? await findWindowsCodexShim(codexHome) : null;
+    if (windowsShim) {
+      // Pass the path via the environment. The only dynamic command argument is a validated UUID.
+      const command = `""%CODEX_HISTORY_VIEWER_CODEX_CMD%" ${args.join(" ")}"`;
+      await execFileAsync(process.env.ComSpec || "cmd.exe", ["/d", "/v:off", "/s", "/c", command], {
+        ...options,
+        env: { ...options.env, CODEX_HISTORY_VIEWER_CODEX_CMD: windowsShim },
+        windowsVerbatimArguments: true,
+      });
+      return null;
+    }
+    const fallbackExecutable = await resolveOfficialCodexExecutablePath();
+    if (!fallbackExecutable) return t("app.deleteCodexNotFound");
     await execFileAsync(fallbackExecutable, args, options);
     return null;
   } catch (error) {
     return describeCodexDeleteError(error);
   }
+}
+
+async function findWindowsCodexShim(cwd: string): Promise<string | null> {
+  for (const entry of (process.env.PATH ?? "").split(path.delimiter)) {
+    const directory = entry.replace(/^"(.*)"$/u, "$1");
+    if (!directory) continue;
+
+    const candidate = path.resolve(cwd, directory, "codex.cmd");
+    const candidateStat = await stat(candidate).catch(() => null);
+    if (candidateStat?.isFile()) return candidate;
+  }
+  return null;
 }
 
 function describeCodexDeleteError(error: unknown): string {
